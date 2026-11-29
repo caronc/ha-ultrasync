@@ -2,17 +2,9 @@
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from ultrasync.common import NX595E_VENDOR_NAMES, NX595EVendor
 
 from .const import DOMAIN
-
-# What the panel's web interface tells us about the hardware family.  These
-# are the vendor values reported by the ultrasync library.
-PANEL_MODELS = {
-    "zerowire": ("Interlogix", "ZeroWire UltraSync"),
-    "comnav": ("Hills", "ComNav UltraSync"),
-    "xgen": ("Interlogix", "xGen UltraSync"),
-    "xgen8": ("Interlogix", "xGen8 UltraSync"),
-}
 
 
 def panel_device_info(coordinator, entry_id: str, entry_name: str) -> DeviceInfo:
@@ -20,11 +12,20 @@ def panel_device_info(coordinator, entry_id: str, entry_name: str) -> DeviceInfo
     hub = coordinator.hub
 
     # Only report what the panel actually told us; a panel that was never
-    # identified keeps the generic details
-    manufacturer, model = PANEL_MODELS.get(hub.vendor, ("UltraSync", None))
+    # identified keeps the generic details.  The model is the panel family
+    # the ultrasync library detected (e.g. ComNav).  The brand can't be told
+    # apart (Interlogix, Hills, Caddx and Aritech all sell these), so the
+    # manufacturer stays "UltraSync".
+    model = NX595E_VENDOR_NAMES.get(hub.vendor)
 
+    # The web interface version and release (e.g. 0.108-m).  xGen8 panels
+    # don't report one (the library fills in 8.000), so it is left out.
     sw_version = None
-    if hub.version and hub.version != "0.000":
+    if (
+        hub.vendor != NX595EVendor.XGEN8
+        and hub.version
+        and hub.version != "0.000"
+    ):
         sw_version = hub.version
         if hub.release and hub.release != "0":
             sw_version = f"{sw_version}-{hub.release}"
@@ -32,10 +33,10 @@ def panel_device_info(coordinator, entry_id: str, entry_name: str) -> DeviceInfo
     return DeviceInfo(
         identifiers={(DOMAIN, entry_id)},
         name=entry_name,
-        manufacturer=manufacturer,
+        manufacturer="UltraSync",
         model=model,
         sw_version=sw_version,
-        # Adds a "Visit" link to the device page
+        # Adds a "Visit" link to the device page.
         configuration_url=hub.url,
     )
 
