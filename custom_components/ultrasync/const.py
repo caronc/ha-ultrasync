@@ -7,6 +7,11 @@ DEFAULT_SCAN_INTERVAL = 1
 
 DEFAULT_NAME = "UltraSync"
 
+# Option to show the panel's own names (e.g. "Front Door") on sensors
+# instead of their slot names (e.g. "Zone1State"). Off by default.
+CONF_PANEL_NAMES = "panel_names"
+DEFAULT_PANEL_NAMES = False
+
 # Services
 SERVICE_AWAY = "away"
 SERVICE_STAY = "stay"

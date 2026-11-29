@@ -47,6 +47,8 @@ If your panel moves to a new address, or you change the user or PIN it logs in w
 
 Click **Configure** on the UltraSync integration to change the **Update frequency (seconds)**: how often Home Assistant reads your panel. The default is 1 second; it can be set from 1 up to 86400 (one day).
 
+You can also turn on **Use the names stored on the panel** (off by default). Your sensors then show the names saved on your panel, such as `UltraSync Front Door` or `UltraSync Upstairs State`, instead of `UltraSync Zone1State` or `UltraSync Area1State`. Renaming a zone or area on the panel updates the name in Home Assistant. Zones and areas without a name on the panel show as `Sensor 2` or `Area 2 State`. Entity ids such as `sensor.ultrasync_zone1state` stay the same either way, so your automations and dashboards keep working.
+
 ### Sensor
 
 Sensors are dynamically generated on the fly.
