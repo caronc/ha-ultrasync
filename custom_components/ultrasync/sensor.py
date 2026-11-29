@@ -11,8 +11,10 @@ from homeassistant.helpers.entity import Entity
 
 from .entity import UltraSyncEntity
 from .const import (
+    CONF_PANEL_NAMES,
     DATA_COORDINATOR,
     DATA_UNDO_UPDATE_LISTENER,
+    DEFAULT_PANEL_NAMES,
     DOMAIN,
     SENSOR_UPDATE_LISTENER,
     SENSORS,
@@ -32,6 +34,10 @@ async def async_setup_entry(
         DATA_COORDINATOR
     ]
 
+    # Show the panel's own names (e.g. "Front Door") when the user turned
+    # this on in the options.
+    panel_names = entry.options.get(CONF_PANEL_NAMES, DEFAULT_PANEL_NAMES)
+
     # At least one sensor must be pre-created or Home Assistant will not
     # call any updates
     hass.data[DOMAIN][entry.entry_id][SENSORS]["area01_state"] = UltraSyncSensor(
@@ -41,6 +47,7 @@ async def async_setup_entry(
         "area01_state",
         "Area1State",
         name_suffix=" State",
+        panel_names=panel_names,
     )
 
     async_add_entities([hass.data[DOMAIN][entry.entry_id][SENSORS]["area01_state"]])
@@ -80,6 +87,7 @@ async def async_setup_entry(
                     # Friendly Name
                     "Area{}State".format(bank_no + 1),
                     name_suffix=" State",
+                    panel_names=panel_names,
                 )
 
                 # Add our new area sensor
@@ -105,6 +113,7 @@ async def async_setup_entry(
                     sensor_id,
                     # Friendly Name
                     "Zone{}State".format(bank_no + 1),
+                    panel_names=panel_names,
                 )
 
                 # Add our new zone sensor
@@ -131,6 +140,7 @@ async def async_setup_entry(
                     sensor_id,
                     # Friendly Name
                     "Output{}State".format(output_index),
+                    panel_names=panel_names,
                 )
 
                 # Add our new output sensor
@@ -197,16 +207,17 @@ class UltraSyncSensor(UltraSyncEntity):
         sensor_type: str,
         sensor_name: str,
         name_suffix: str = "",
+        panel_names: bool = False,
     ):
         """Initialize a new UltraSync sensor."""
 
         self._sensor_type = sensor_type
 
-        # Shown when the panel has no name for this item, and appended to the
-        # panel's name when it does
+        # Used to build the shown name from the panel's name for this item,
+        # when panel names are turned on.
         self._entry_name = entry_name
-        self._fallback_name = sensor_name
         self._name_suffix = name_suffix
+        self._panel_names = panel_names
         self._unique_id = f"{entry_id}_{sensor_type}"
 
         # Initialize our Attributes
@@ -225,14 +236,28 @@ class UltraSyncSensor(UltraSyncEntity):
 
     @property
     def name(self) -> str:
-        """Return the panel's name for this item, or a generic one."""
+        """Return the panel's name for this item, or its slot name."""
         # The panel's own name is read from the latest poll, so renaming
-        # a zone or area on the panel shows up here
+        # a zone or area on the panel shows up here.
         panel_name = self.__attributes.get("name")
-        if isinstance(panel_name, str) and panel_name.strip():
+        if (
+            self._panel_names
+            and isinstance(panel_name, str)
+            and panel_name.strip()
+        ):
             return f"{self._entry_name} {panel_name.strip()}{self._name_suffix}"
 
-        return f"{self._entry_name} {self._fallback_name}"
+        # Panel names are off, or the panel has no name for it, so use the
+        # slot name (e.g. "UltraSync Zone1State").
+        return self._attr_name
+
+    @property
+    def suggested_object_id(self) -> str:
+        """Return the slot name that the entity id is built from."""
+        # Home Assistant builds a new sensor's entity id from this. Using
+        # the slot name keeps ids like sensor.ultrasync_zone1state whether
+        # panel names are on or off.
+        return self._attr_name
 
     @property
     def unique_id(self) -> str:

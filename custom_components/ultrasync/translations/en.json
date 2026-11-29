@@ -35,7 +35,11 @@
         "step": {
             "init": {
                 "data": {
-                    "scan_interval": "Update frequency (seconds)"
+                    "scan_interval": "Update frequency (seconds)",
+                    "panel_names": "Use the names stored on the panel"
+                },
+                "data_description": {
+                    "panel_names": "Show names like Front Door instead of Zone1State. Entity ids stay the same, so automations keep working."
                 }
             }
         }

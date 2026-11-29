@@ -21,7 +21,12 @@ from homeassistant.helpers.typing import ConfigType
 import ultrasync
 import voluptuous as vol
 
-from .const import DEFAULT_NAME, DEFAULT_SCAN_INTERVAL
+from .const import (
+    CONF_PANEL_NAMES,
+    DEFAULT_NAME,
+    DEFAULT_PANEL_NAMES,
+    DEFAULT_SCAN_INTERVAL,
+)
 from .const import DOMAIN  # pylint: disable=unused-import
 
 _LOGGER = logging.getLogger(__name__)
@@ -199,6 +204,13 @@ class UltraSyncOptionsFlowHandler(config_entries.OptionsFlow):
                 # From one second up to one day. Zero or less would poll
                 # non-stop, and very large numbers stop the setup loading.
             ): vol.All(vol.Coerce(int), vol.Range(min=1, max=86400)),
+            # Show the panel's own names on sensors. Entity ids stay the same.
+            vol.Optional(
+                CONF_PANEL_NAMES,
+                default=self._entry.options.get(
+                    CONF_PANEL_NAMES, DEFAULT_PANEL_NAMES
+                ),
+            ): bool,
         }
 
         return self.async_show_form(step_id="init", data_schema=vol.Schema(options))
