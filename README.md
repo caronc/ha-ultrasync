@@ -92,6 +92,28 @@ Each area on your panel also gets an alarm control panel entity, named `{ultrasy
 
 All of the sensors, events and services above keep working as before.
 
+### Area Chime
+
+With the chime on, the keypad beeps whenever a door or window in that area opens. Each area on your panel gets a switch for it, named `{ultrasync_integration}_{area name}_chime` (for example `switch.ultrasync_area_1_chime`).
+
+- Turning the switch on or off changes the chime for that area only, the same as the Chime button on the panel's web page.
+- The switch follows the panel, so it also changes when someone presses Chime on the keypad.
+- If the panel refuses the change, Home Assistant shows an error and the switch stays as it was.
+
+For example, to turn the chime on every morning:
+
+```yaml
+automation:
+  - alias: "Turn the alarm chime on in the morning"
+    trigger:
+      - platform: time
+        at: "07:00:00"
+    action:
+      - service: switch.turn_on
+        target:
+          entity_id: switch.ultrasync_area_1_chime
+```
+
 ### Event Automation
 
 When an Zone or Sensor changes it's state an event usable for automation is triggered on the Home Assistant Bus.
