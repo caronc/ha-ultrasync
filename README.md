@@ -82,6 +82,12 @@ The state of Output sensors will ALWAYS remain `0` whether it has been turned on
 
 The state of History sensors will be updated whenever the Area sensor changes, so generally will be either one of `Turn off` or `Turn on`.
 
+### Zone Binary Sensors
+
+Each zone also gets a binary sensor, named `{ultrasync_integration}_{zone name}` (for example `binary_sensor.ultrasync_front_door`). It is on while the zone is open or triggered, and off otherwise. The panel's own status text is in the `status` attribute.
+
+To show a zone as a door, window or motion sensor (so it reads Open / Closed or Detected / Clear), open the binary sensor's settings and change **Show as**.
+
 ### Alarm Control Panel
 
 Each area on your panel also gets an alarm control panel entity, named `{ultrasync_integration}_{area name}` (for example `alarm_control_panel.ultrasync_area_1`). It works with Home Assistant's built-in alarm panel card, so no custom card or template is needed.
