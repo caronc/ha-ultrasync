@@ -1,6 +1,7 @@
 """The Interlogix/Hills ComNav UltraSync Hub component."""
 
 import asyncio
+import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
@@ -27,6 +28,8 @@ from .const import (
     SERVICE_SWITCH
 )
 from .coordinator import UltraSyncDataUpdateCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = ["sensor", "alarm_control_panel", "switch"]
 
@@ -104,13 +107,39 @@ def _async_register_services(
 ) -> None:
     """Register integration-level services."""
 
+    # These handlers are plain functions, so Home Assistant runs them in a
+    # worker thread and they are free to wait on the panel.
+
+    def send(method, **kwargs) -> bool:
+        """Send a command to the panel between polls, then refresh."""
+        with coordinator.hub_lock:
+            accepted = method(**kwargs)
+
+        # Show the new state as soon as the panel reports it
+        hass.add_job(coordinator.async_request_refresh)
+        return accepted
+
+    def set_alarm(state: str) -> None:
+        """Set every area, raising an error if the panel refused."""
+        if not send(coordinator.hub.set_alarm, state=state):
+            # Let the user see the failure instead of a silently unchanged panel
+            raise HomeAssistantError(f"UltraSync could not set the alarm to {state}")
+
+    def send_unconfirmed(method, **kwargs) -> None:
+        """Send a command whose result can't be relied on."""
+        # The library can also report a failure when the panel's reply is empty,
+        # or (on ComNav panels) when the zone is already set as asked. That
+        # should not stop an automation, so it is only logged.
+        if not send(method, **kwargs):
+            _LOGGER.warning("UltraSync did not confirm the command: %s", kwargs)
+
     def away(call) -> None:
         """Service call to set alarm system to 'away' mode in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.AWAY)
+        set_alarm(AlarmScene.AWAY)
 
     def stay(call) -> None:
         """Service call to set alarm system to 'stay' mode in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.STAY)
+        set_alarm(AlarmScene.STAY)
         
     def comnav_only(state: str) -> None:
         """Send a fire, medical or panic alarm, which only ComNav panels accept."""
@@ -121,7 +150,7 @@ def _async_register_services(
                 f"The {state} alarm can only be sent to ComNav panels"
             )
 
-        coordinator.hub.set_alarm(state=state)
+        set_alarm(state)
 
     def fire(call) -> None:
         """Service call to set alarm system to 'fire' mode in UltraSync Hub."""
@@ -137,19 +166,32 @@ def _async_register_services(
 
     def disarm(call) -> None:
         """Service call to disable alarm in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.DISARMED)
+        set_alarm(AlarmScene.DISARMED)
 
     def bypass(call) -> None:
         """Service call to bypass a zone in UltraSync Hub."""
-        coordinator.hub.set_zone_bypass(state=True, zone=call.data['zone'])
+        send_unconfirmed(
+            coordinator.hub.set_zone_bypass, state=True, zone=call.data['zone']
+        )
 
     def unbypass(call) -> None:
         """Service call to unbypass a zone in UltraSync Hub."""
-        coordinator.hub.set_zone_bypass(state=False, zone=call.data['zone'])
+        send_unconfirmed(
+            coordinator.hub.set_zone_bypass, state=False, zone=call.data['zone']
+        )
 
     def switch(call) -> None:
         """Service call to switch on/off an output control in UltraSync Hub."""
-        coordinator.hub.set_output_control(output=call.data['output'], state=call.data['state'])
+        send_unconfirmed(
+            coordinator.hub.set_output_control,
+            output=call.data['output'],
+            state=call.data['state'],
+        )
+
+    # The library only takes whole numbers, but a zone can arrive as 1.0 or "1"
+    zone_schema = vol.Schema(
+        {vol.Required('zone'): vol.Coerce(int)}, extra=vol.ALLOW_EXTRA
+    )
 
     hass.services.async_register(DOMAIN, SERVICE_AWAY, away, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, SERVICE_STAY, stay, schema=vol.Schema({}))
@@ -157,8 +199,8 @@ def _async_register_services(
     hass.services.async_register(DOMAIN, SERVICE_MEDICAL, medical, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, SERVICE_PANIC, panic, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, SERVICE_DISARM, disarm, schema=vol.Schema({}))
-    hass.services.async_register(DOMAIN, SERVICE_BYPASS, bypass)
-    hass.services.async_register(DOMAIN, SERVICE_UNBYPASS, unbypass)
+    hass.services.async_register(DOMAIN, SERVICE_BYPASS, bypass, schema=zone_schema)
+    hass.services.async_register(DOMAIN, SERVICE_UNBYPASS, unbypass, schema=zone_schema)
     hass.services.async_register(DOMAIN, SERVICE_SWITCH, switch, schema=vol.Schema({
         vol.Required('output'): vol.Coerce(int),
         vol.Required('state'): vol.Coerce(int),
