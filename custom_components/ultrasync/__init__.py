@@ -112,20 +112,26 @@ def _async_register_services(
             with coordinator.hub_lock:
                 command()
 
-        await hass.async_add_executor_job(call_hub)
-        # Explicit refreshes keep the retry cadence independent of debouncing.
-        await entry.async_create_background_task(
-            hass, coordinator.async_refresh(), "UltraSync initial post-command refresh"
-        )
-
         async def delayed_refreshes() -> None:
             # The hub can update its sequence values after the command returns.
             for delay in (0.5, 1.0, 2.0, 4.0):
                 await asyncio.sleep(delay)
                 await coordinator.async_refresh()
 
-        entry.async_create_background_task(
-            hass, delayed_refreshes(), "UltraSync post-command refreshes"
+        async def command_and_refresh() -> None:
+            await hass.async_add_executor_job(call_hub)
+            # Explicit refreshes keep the retry cadence independent of debouncing.
+            await coordinator.async_refresh()
+            entry.async_create_background_task(
+                hass, delayed_refreshes(), "UltraSync post-command refreshes"
+            )
+
+        entry_data = hass.data[DOMAIN].get(entry.entry_id, {})
+        if entry_data.get(DATA_COORDINATOR) is not coordinator:
+            raise HomeAssistantError("The UltraSync config entry is not loaded")
+
+        await entry.async_create_background_task(
+            hass, command_and_refresh(), "UltraSync service command"
         )
 
     async def away(call) -> None:
