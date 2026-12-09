@@ -14,6 +14,7 @@ except ImportError:
 
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_SCAN_INTERVAL, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 import ultrasync
@@ -82,6 +83,13 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
         async with self._refresh_lock:
             if not self.panel_stopping.is_set():
                 await super()._async_refresh(*args, **kwargs)
+
+    def call_panel(self, command, **kwargs):
+        """Run a command between polls unless the config entry is unloading."""
+        with self.hub_lock:
+            if self.panel_stopping.is_set():
+                raise HomeAssistantError("The UltraSync config entry is unloading")
+            return command(**kwargs)
 
     async def async_stop_panel(self) -> None:
         """Prevent queued work from reaching the panel and drain active work."""

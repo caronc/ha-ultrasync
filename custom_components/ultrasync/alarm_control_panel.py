@@ -131,8 +131,9 @@ class UltraSyncAlarmControlPanel(UltraSyncEntity, AlarmControlPanelEntity):
     def _set_alarm(self, state: str) -> bool:
         """Send an arm mode to this area only, between polls."""
         # Areas are numbered from 1 when sending, but banks start at 0
-        with self.coordinator.hub_lock:
-            return self.coordinator.hub.set_alarm(areas=self._bank + 1, state=state)
+        return self.coordinator.call_panel(
+            self.coordinator.hub.set_alarm, areas=self._bank + 1, state=state
+        )
 
     async def _async_send(self, state: str) -> None:
         """Send an arm mode and refresh, raising an error if the panel refused."""

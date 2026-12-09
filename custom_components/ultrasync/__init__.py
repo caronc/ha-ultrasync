@@ -113,9 +113,7 @@ def _async_register_services(
         cancelled = Event()
 
         def call_hub() -> None:
-            with coordinator.hub_lock:
-                if cancelled.is_set() or coordinator.panel_stopping.is_set():
-                    raise HomeAssistantError("The UltraSync config entry is unloading")
+            if not cancelled.is_set():
                 command()
 
         async def delayed_refreshes() -> None:
@@ -125,7 +123,7 @@ def _async_register_services(
                 await coordinator.async_refresh()
 
         async def command_and_refresh() -> None:
-            worker = hass.async_add_executor_job(call_hub)
+            worker = hass.async_add_executor_job(coordinator.call_panel, call_hub)
             try:
                 await asyncio.shield(worker)
             except asyncio.CancelledError:
