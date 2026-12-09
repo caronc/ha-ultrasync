@@ -51,6 +51,9 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
         # Polls and alarm panel commands run in different worker threads, but
         # share one panel session; this lock makes them take turns
         self.hub_lock = threading.Lock()
+        # Pause commands during platform unload, which can fail. Stop polls
+        # only once platform unload has succeeded.
+        self.commands_paused = threading.Event()
         self.panel_stopping = threading.Event()
 
         # The areas from the last successful poll (used by the alarm panels)
@@ -87,7 +90,7 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
     def call_panel(self, command, **kwargs):
         """Run a command between polls unless the config entry is unloading."""
         with self.hub_lock:
-            if self.panel_stopping.is_set():
+            if self.commands_paused.is_set():
                 raise HomeAssistantError("The UltraSync config entry is unloading")
             return command(**kwargs)
 

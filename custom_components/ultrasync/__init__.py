@@ -83,20 +83,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    unload_ok = all(
-        await asyncio.gather(
-            *[
-                hass.config_entries.async_forward_entry_unload(entry, component)
-                for component in PLATFORMS
-            ]
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_COORDINATOR]
+    coordinator.commands_paused.set()
+    unload_ok = False
+    try:
+        unload_ok = all(
+            await asyncio.gather(
+                *[
+                    hass.config_entries.async_forward_entry_unload(entry, component)
+                    for component in PLATFORMS
+                ]
+            )
         )
-    )
+    finally:
+        if not unload_ok:
+            coordinator.commands_paused.clear()
 
     if unload_ok:
         for unsub in hass.data[DOMAIN][entry.entry_id][DATA_UNDO_UPDATE_LISTENER]:
             unsub()
-        entry_data = hass.data[DOMAIN].pop(entry.entry_id)
-        await entry_data[DATA_COORDINATOR].async_stop_panel()
+        hass.data[DOMAIN].pop(entry.entry_id)
+        await coordinator.async_stop_panel()
 
     return unload_ok
 
@@ -140,6 +148,8 @@ def _async_register_services(
         entry_data = hass.data[DOMAIN].get(entry.entry_id, {})
         if entry_data.get(DATA_COORDINATOR) is not coordinator:
             raise HomeAssistantError("The UltraSync config entry is not loaded")
+        if coordinator.commands_paused.is_set():
+            raise HomeAssistantError("The UltraSync config entry is unloading")
 
         task = entry.async_create_background_task(
             hass, command_and_refresh(), "UltraSync service command"
