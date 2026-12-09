@@ -50,6 +50,7 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
         # Polls and alarm panel commands run in different worker threads, but
         # share one panel session; this lock makes them take turns
         self.hub_lock = threading.Lock()
+        self.panel_stopping = threading.Event()
 
         # The areas from the last successful poll (used by the alarm panels)
         self.areas = []
@@ -79,7 +80,18 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
     async def _async_refresh(self, *args, **kwargs) -> None:
         """Serialize reads and availability updates on older HA versions."""
         async with self._refresh_lock:
-            await super()._async_refresh(*args, **kwargs)
+            if not self.panel_stopping.is_set():
+                await super()._async_refresh(*args, **kwargs)
+
+    async def async_stop_panel(self) -> None:
+        """Prevent queued work from reaching the panel and drain active work."""
+        self.panel_stopping.set()
+
+        def wait_for_panel() -> None:
+            with self.hub_lock:
+                pass
+
+        await self.hass.async_add_executor_job(wait_for_panel)
 
     async def _async_update_data(self) -> dict:
         """Fetch data from UltraSync Hub."""
@@ -102,6 +114,9 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
         # the thread really ends)
         async with timeout(10):
             await asyncio.wait((self._poll,))
+
+        if self.panel_stopping.is_set():
+            return self.data
 
         details = self._poll.result()
 
@@ -220,6 +235,9 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
     def _details(self) -> dict:
         """Read the panel details, waiting for any alarm command to finish."""
         with self.hub_lock:
+            if self.panel_stopping.is_set():
+                return {}
+
             details = self.hub.details(max_age_sec=0)
             if not details:
                 return details

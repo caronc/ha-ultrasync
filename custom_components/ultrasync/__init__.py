@@ -95,7 +95,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         for unsub in hass.data[DOMAIN][entry.entry_id][DATA_UNDO_UPDATE_LISTENER]:
             unsub()
-        hass.data[DOMAIN].pop(entry.entry_id)
+        entry_data = hass.data[DOMAIN].pop(entry.entry_id)
+        await entry_data[DATA_COORDINATOR].async_stop_panel()
 
     return unload_ok
 
@@ -113,8 +114,9 @@ def _async_register_services(
 
         def call_hub() -> None:
             with coordinator.hub_lock:
-                if not cancelled.is_set():
-                    command()
+                if cancelled.is_set() or coordinator.panel_stopping.is_set():
+                    raise HomeAssistantError("The UltraSync config entry is unloading")
+                command()
 
         async def delayed_refreshes() -> None:
             # The hub can update its sequence values after the command returns.
