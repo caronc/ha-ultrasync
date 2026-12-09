@@ -88,23 +88,24 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.commands_paused.set()
     unload_ok = False
     try:
-        unload_ok = all(
-            await asyncio.gather(
-                *[
-                    hass.config_entries.async_forward_entry_unload(entry, component)
-                    for component in PLATFORMS
-                ]
+        # Keep refreshes from publishing while platforms are being removed.
+        async with coordinator.refresh_lock:
+            unload_ok = all(
+                await asyncio.gather(
+                    *[
+                        hass.config_entries.async_forward_entry_unload(entry, component)
+                        for component in PLATFORMS
+                    ]
+                )
             )
-        )
+            if unload_ok:
+                for unsub in entry_data[DATA_UNDO_UPDATE_LISTENER]:
+                    unsub()
+                hass.data[DOMAIN].pop(entry.entry_id)
+                await coordinator.async_stop_panel()
     finally:
         if not unload_ok:
             coordinator.commands_paused.clear()
-
-    if unload_ok:
-        for unsub in hass.data[DOMAIN][entry.entry_id][DATA_UNDO_UPDATE_LISTENER]:
-            unsub()
-        hass.data[DOMAIN].pop(entry.entry_id)
-        await coordinator.async_stop_panel()
 
     return unload_ok
 

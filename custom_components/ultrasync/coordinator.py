@@ -61,7 +61,7 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
 
         # The panel read currently running in a worker thread (if any)
         self._poll = None
-        self._refresh_lock = asyncio.Lock()
+        self.refresh_lock = asyncio.Lock()
 
         # Used to track delta (for change tracking)
         self._area_delta = {}
@@ -83,7 +83,7 @@ class UltraSyncDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_refresh(self, *args, **kwargs) -> None:
         """Serialize reads and availability updates on older HA versions."""
-        async with self._refresh_lock:
+        async with self.refresh_lock:
             if not self.panel_stopping.is_set():
                 await super()._async_refresh(*args, **kwargs)
 
