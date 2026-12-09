@@ -1,6 +1,7 @@
 """The Interlogix/Hills ComNav UltraSync Hub component."""
 
 import asyncio
+from functools import partial
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
@@ -104,52 +105,75 @@ def _async_register_services(
 ) -> None:
     """Register integration-level services."""
 
-    def away(call) -> None:
-        """Service call to set alarm system to 'away' mode in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.AWAY)
+    async def run_command(command) -> None:
+        """Run the hub command and refresh while its state catches up."""
+        await hass.async_add_executor_job(command)
+        await coordinator.async_request_refresh()
 
-    def stay(call) -> None:
-        """Service call to set alarm system to 'stay' mode in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.STAY)
-        
-    def comnav_only(state: str) -> None:
+        async def delayed_refreshes() -> None:
+            # The hub can update its sequence values after the command returns.
+            for delay in (0.5, 1.0, 2.0, 4.0):
+                await asyncio.sleep(delay)
+                await coordinator.async_request_refresh()
+
+        hass.async_create_background_task(
+            delayed_refreshes(), "UltraSync post-command refreshes"
+        )
+
+    async def away(call) -> None:
+        """Set the alarm system to away mode."""
+        await run_command(partial(coordinator.hub.set_alarm, state=AlarmScene.AWAY))
+
+    async def stay(call) -> None:
+        """Set the alarm system to stay mode."""
+        await run_command(partial(coordinator.hub.set_alarm, state=AlarmScene.STAY))
+
+    async def comnav_only(state: str) -> None:
         """Send a fire, medical or panic alarm, which only ComNav panels accept."""
-        # Other panels have no command for these alarms, so show an error
-        # instead of sending nothing without a word
         if coordinator.hub.vendor != NX595EVendor.COMNAV:
             raise HomeAssistantError(
                 f"The {state} alarm can only be sent to ComNav panels"
             )
 
-        coordinator.hub.set_alarm(state=state)
+        await run_command(partial(coordinator.hub.set_alarm, state=state))
 
-    def fire(call) -> None:
-        """Service call to set alarm system to 'fire' mode in UltraSync Hub."""
-        comnav_only(AlarmScene.FIRE)
+    async def fire(call) -> None:
+        """Send a fire alarm."""
+        await comnav_only(AlarmScene.FIRE)
 
-    def medical(call) -> None:
-        """Service call to set alarm system to 'medical' mode in UltraSync Hub."""
-        comnav_only(AlarmScene.MEDICAL)
+    async def medical(call) -> None:
+        """Send a medical alarm."""
+        await comnav_only(AlarmScene.MEDICAL)
 
-    def panic(call) -> None:
-        """Service call to set alarm system to 'panic' mode in UltraSync Hub."""
-        comnav_only(AlarmScene.PANIC)
+    async def panic(call) -> None:
+        """Send a panic alarm."""
+        await comnav_only(AlarmScene.PANIC)
 
-    def disarm(call) -> None:
-        """Service call to disable alarm in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.DISARMED)
+    async def disarm(call) -> None:
+        """Disarm the alarm system."""
+        await run_command(partial(coordinator.hub.set_alarm, state=AlarmScene.DISARMED))
 
-    def bypass(call) -> None:
-        """Service call to bypass a zone in UltraSync Hub."""
-        coordinator.hub.set_zone_bypass(state=True, zone=call.data['zone'])
+    async def bypass(call) -> None:
+        """Bypass a zone."""
+        await run_command(
+            partial(coordinator.hub.set_zone_bypass, state=True, zone=call.data['zone'])
+        )
 
-    def unbypass(call) -> None:
-        """Service call to unbypass a zone in UltraSync Hub."""
-        coordinator.hub.set_zone_bypass(state=False, zone=call.data['zone'])
+    async def unbypass(call) -> None:
+        """Remove a zone bypass."""
+        await run_command(
+            partial(coordinator.hub.set_zone_bypass, state=False, zone=call.data['zone'])
+        )
 
-    def switch(call) -> None:
-        """Service call to switch on/off an output control in UltraSync Hub."""
-        coordinator.hub.set_output_control(output=call.data['output'], state=call.data['state'])
+    async def switch(call) -> None:
+        """Switch an output on or off."""
+        await run_command(
+            partial(
+                coordinator.hub.set_output_control,
+                output=call.data['output'],
+                state=call.data['state'],
+            )
+        )
 
     hass.services.async_register(DOMAIN, SERVICE_AWAY, away, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, SERVICE_STAY, stay, schema=vol.Schema({}))
