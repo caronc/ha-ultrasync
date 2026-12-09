@@ -2,6 +2,7 @@
 
 import asyncio
 from functools import partial
+from threading import Event
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
@@ -108,9 +109,12 @@ def _async_register_services(
 
     async def run_command(command) -> None:
         """Run the hub command and refresh while its state catches up."""
+        cancelled = Event()
+
         def call_hub() -> None:
             with coordinator.hub_lock:
-                command()
+                if not cancelled.is_set():
+                    command()
 
         async def delayed_refreshes() -> None:
             # The hub can update its sequence values after the command returns.
@@ -119,7 +123,14 @@ def _async_register_services(
                 await coordinator.async_refresh()
 
         async def command_and_refresh() -> None:
-            await hass.async_add_executor_job(call_hub)
+            worker = hass.async_add_executor_job(call_hub)
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # The worker may still be waiting for the panel session.
+                cancelled.set()
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
             # Explicit refreshes keep the retry cadence independent of debouncing.
             await coordinator.async_refresh()
             entry.async_create_background_task(
@@ -130,9 +141,17 @@ def _async_register_services(
         if entry_data.get(DATA_COORDINATOR) is not coordinator:
             raise HomeAssistantError("The UltraSync config entry is not loaded")
 
-        await entry.async_create_background_task(
+        task = entry.async_create_background_task(
             hass, command_and_refresh(), "UltraSync service command"
         )
+        try:
+            await task
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            raise HomeAssistantError(
+                "The UltraSync service call was interrupted by an integration unload"
+            ) from None
 
     async def away(call) -> None:
         """Set the alarm system to away mode."""
