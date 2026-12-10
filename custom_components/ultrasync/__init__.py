@@ -1,6 +1,8 @@
 """The Interlogix/Hills ComNav UltraSync Hub component."""
 
 import asyncio
+from functools import partial
+from threading import Event
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
@@ -74,82 +76,148 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.add_update_listener(_async_update_listener)
     )
 
-    _async_register_services(hass, coordinator)
+    _async_register_services(hass, entry, coordinator)
 
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    unload_ok = all(
-        await asyncio.gather(
-            *[
-                hass.config_entries.async_forward_entry_unload(entry, component)
-                for component in PLATFORMS
-            ]
-        )
-    )
-
-    if unload_ok:
-        for unsub in hass.data[DOMAIN][entry.entry_id][DATA_UNDO_UPDATE_LISTENER]:
-            unsub()
-        hass.data[DOMAIN].pop(entry.entry_id)
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data[DATA_COORDINATOR]
+    coordinator.commands_paused.set()
+    unload_ok = False
+    try:
+        # Keep refreshes from publishing while platforms are being removed.
+        async with coordinator.refresh_lock:
+            unload_ok = all(
+                await asyncio.gather(
+                    *[
+                        hass.config_entries.async_forward_entry_unload(entry, component)
+                        for component in PLATFORMS
+                    ]
+                )
+            )
+            if unload_ok:
+                for unsub in entry_data[DATA_UNDO_UPDATE_LISTENER]:
+                    unsub()
+                hass.data[DOMAIN].pop(entry.entry_id)
+                await coordinator.async_stop_panel()
+    finally:
+        if not unload_ok:
+            coordinator.commands_paused.clear()
 
     return unload_ok
 
 
 def _async_register_services(
     hass: HomeAssistant,
+    entry: ConfigEntry,
     coordinator: UltraSyncDataUpdateCoordinator,
 ) -> None:
     """Register integration-level services."""
 
-    def away(call) -> None:
-        """Service call to set alarm system to 'away' mode in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.AWAY)
+    async def run_command(command) -> None:
+        """Run the hub command and refresh while its state catches up."""
+        cancelled = Event()
 
-    def stay(call) -> None:
-        """Service call to set alarm system to 'stay' mode in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.STAY)
-        
-    def comnav_only(state: str) -> None:
+        def call_hub() -> None:
+            if not cancelled.is_set():
+                command()
+
+        async def delayed_refreshes() -> None:
+            # The hub can update its sequence values after the command returns.
+            for delay in (0.5, 1.0, 2.0, 4.0):
+                await asyncio.sleep(delay)
+                await coordinator.async_refresh()
+
+        async def command_and_refresh() -> None:
+            worker = hass.async_add_executor_job(coordinator.call_panel, call_hub)
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # The worker may still be waiting for the panel session.
+                cancelled.set()
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+            # Explicit refreshes keep the retry cadence independent of debouncing.
+            await coordinator.async_refresh()
+            entry.async_create_background_task(
+                hass, delayed_refreshes(), "UltraSync post-command refreshes"
+            )
+
+        entry_data = hass.data[DOMAIN].get(entry.entry_id, {})
+        if entry_data.get(DATA_COORDINATOR) is not coordinator:
+            raise HomeAssistantError("The UltraSync config entry is not loaded")
+        if coordinator.commands_paused.is_set():
+            raise HomeAssistantError("The UltraSync config entry is unloading")
+
+        task = entry.async_create_background_task(
+            hass, command_and_refresh(), "UltraSync service command"
+        )
+        try:
+            await task
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            raise HomeAssistantError(
+                "The UltraSync service call was interrupted by an integration unload"
+            ) from None
+
+    async def away(call) -> None:
+        """Set the alarm system to away mode."""
+        await run_command(partial(coordinator.hub.set_alarm, state=AlarmScene.AWAY))
+
+    async def stay(call) -> None:
+        """Set the alarm system to stay mode."""
+        await run_command(partial(coordinator.hub.set_alarm, state=AlarmScene.STAY))
+
+    async def comnav_only(state: str) -> None:
         """Send a fire, medical or panic alarm, which only ComNav panels accept."""
-        # Other panels have no command for these alarms, so show an error
-        # instead of sending nothing without a word
         if coordinator.hub.vendor != NX595EVendor.COMNAV:
             raise HomeAssistantError(
                 f"The {state} alarm can only be sent to ComNav panels"
             )
 
-        coordinator.hub.set_alarm(state=state)
+        await run_command(partial(coordinator.hub.set_alarm, state=state))
 
-    def fire(call) -> None:
-        """Service call to set alarm system to 'fire' mode in UltraSync Hub."""
-        comnav_only(AlarmScene.FIRE)
+    async def fire(call) -> None:
+        """Send a fire alarm."""
+        await comnav_only(AlarmScene.FIRE)
 
-    def medical(call) -> None:
-        """Service call to set alarm system to 'medical' mode in UltraSync Hub."""
-        comnav_only(AlarmScene.MEDICAL)
+    async def medical(call) -> None:
+        """Send a medical alarm."""
+        await comnav_only(AlarmScene.MEDICAL)
 
-    def panic(call) -> None:
-        """Service call to set alarm system to 'panic' mode in UltraSync Hub."""
-        comnav_only(AlarmScene.PANIC)
+    async def panic(call) -> None:
+        """Send a panic alarm."""
+        await comnav_only(AlarmScene.PANIC)
 
-    def disarm(call) -> None:
-        """Service call to disable alarm in UltraSync Hub."""
-        coordinator.hub.set_alarm(state=AlarmScene.DISARMED)
+    async def disarm(call) -> None:
+        """Disarm the alarm system."""
+        await run_command(partial(coordinator.hub.set_alarm, state=AlarmScene.DISARMED))
 
-    def bypass(call) -> None:
-        """Service call to bypass a zone in UltraSync Hub."""
-        coordinator.hub.set_zone_bypass(state=True, zone=call.data['zone'])
+    async def bypass(call) -> None:
+        """Bypass a zone."""
+        await run_command(
+            partial(coordinator.hub.set_zone_bypass, state=True, zone=call.data['zone'])
+        )
 
-    def unbypass(call) -> None:
-        """Service call to unbypass a zone in UltraSync Hub."""
-        coordinator.hub.set_zone_bypass(state=False, zone=call.data['zone'])
+    async def unbypass(call) -> None:
+        """Remove a zone bypass."""
+        await run_command(
+            partial(coordinator.hub.set_zone_bypass, state=False, zone=call.data['zone'])
+        )
 
-    def switch(call) -> None:
-        """Service call to switch on/off an output control in UltraSync Hub."""
-        coordinator.hub.set_output_control(output=call.data['output'], state=call.data['state'])
+    async def switch(call) -> None:
+        """Switch an output on or off."""
+        await run_command(
+            partial(
+                coordinator.hub.set_output_control,
+                output=call.data['output'],
+                state=call.data['state'],
+            )
+        )
 
     hass.services.async_register(DOMAIN, SERVICE_AWAY, away, schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, SERVICE_STAY, stay, schema=vol.Schema({}))

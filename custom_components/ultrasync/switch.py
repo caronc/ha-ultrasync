@@ -78,8 +78,9 @@ class UltraSyncChimeSwitch(UltraSyncEntity, SwitchEntity):
     def _set_chime(self, state: bool) -> bool:
         """Turn this area's chime on or off, between polls."""
         # Areas are numbered from 1 when sending, but banks start at 0
-        with self.coordinator.hub_lock:
-            return self.coordinator.hub.set_chime(areas=self._bank + 1, state=state)
+        return self.coordinator.call_panel(
+            self.coordinator.hub.set_chime, areas=self._bank + 1, state=state
+        )
 
     async def _async_send(self, state: bool) -> None:
         """Send the chime setting and refresh, raising an error if the panel refused."""
