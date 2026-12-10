@@ -82,6 +82,54 @@ The state of Output sensors will ALWAYS remain `0` whether it has been turned on
 
 The state of History sensors will be updated whenever the Area sensor changes, so generally will be either one of `Turn off` or `Turn on`.
 
+### Zones as Doors, Windows and Motion Sensors
+
+Zone sensors show text (`Ready` / `Not Ready`), so Home Assistant can't show them as a door, window or motion sensor, and they don't appear on the Security dashboard. You can turn any zone you care about into a binary sensor with a template:
+
+1. Go to **Settings** > **Devices & services** > **Helpers** > **Create helper** > **Template** > **Binary sensor**.
+2. Give it a **Name** (for example `Front Door`).
+3. Paste this into **State template**, changing `sensor.ultrasync_zone1state` to your zone's sensor:
+   ```jinja
+   {% set zone = 'sensor.ultrasync_zone1state' %}
+   {% set flags = state_attr(zone, 'states') %}
+   {% if not has_value(zone) %}
+     {{ none }}
+   {% elif flags is mapping and flags.fault is defined %}
+     {{ flags.fault }}
+   {% else %}
+     {{ is_state(zone, 'Not Ready') }}
+   {% endif %}
+   ```
+4. Pick a **Device class** (Door, Window, Motion, ...) and, if you like, the UltraSync **Device** so it shows with the rest of your panel.
+
+What it does:
+
+- **On** (Open / Detected) while the zone is open, **off** (Closed / Clear) once it is ready again.
+- **Unknown** until the zone has been read from the panel (just after Home Assistant starts), and while the panel can't be reached. If you'd rather it read off then, change `{{ none }}` to `false`. Keep in mind that a door would then read Closed while nobody knows.
+- Exit and entry delays don't change it: it follows the door or sensor itself. The delay shows on the area's alarm panel (`arming` / `pending`).
+- A zone that set off the alarm and has closed again reads off. The alarm shows on the area's alarm panel (`triggered`).
+- NX-596 panels report an open zone as its own flag, so the template reads that instead of the text (an open zone in alarm reads `Alarm` there).
+
+The same template works in YAML:
+
+```yaml
+template:
+  - binary_sensor:
+      - name: "Front Door"
+        unique_id: ultrasync_front_door
+        device_class: door
+        state: >
+          {% set zone = 'sensor.ultrasync_zone1state' %}
+          {% set flags = state_attr(zone, 'states') %}
+          {% if not has_value(zone) %}
+            {{ none }}
+          {% elif flags is mapping and flags.fault is defined %}
+            {{ flags.fault }}
+          {% else %}
+            {{ is_state(zone, 'Not Ready') }}
+          {% endif %}
+```
+
 ### Alarm Control Panel
 
 Each area on your panel also gets an alarm control panel entity, named `{ultrasync_integration}_{area name}` (for example `alarm_control_panel.ultrasync_area_1`). It works with Home Assistant's built-in alarm panel card, so no custom card or template is needed.
